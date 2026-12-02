@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -65,7 +66,7 @@ class ConcurrencyGate:
 
     @staticmethod
     def parse_task(task_spec: str) -> TaskSpec:
-        """Parses 'task_id:write1,write2'."""
+        """Parses 'task_id:write1,write2' or 'task_id:w=a,b:r=c,d'."""
         if not task_spec or not task_spec.strip():
             return TaskSpec(id="", writes=frozenset(), reads=frozenset())
 
@@ -73,7 +74,8 @@ class ConcurrencyGate:
         raw_id = parts[0].strip()
         task_id = re.sub(r"[^a-zA-Z0-9_-]", "_", raw_id)
         if not task_id:
-            task_id = f"task_{abs(hash(task_spec)) % 10000:04d}"
+            digest = hashlib.sha256(task_spec.encode("utf-8")).hexdigest()[:8]
+            task_id = f"task_{digest}"
 
         writes: set[str] = set()
         reads: set[str] = set()
@@ -93,30 +95,41 @@ class ConcurrencyGate:
         return TaskSpec(id=task_id, writes=frozenset(writes), reads=frozenset(reads))
 
     def partition(self, tasks: list[TaskSpec]) -> PartitionResult:
-        """Greedy wave partitioning enforcing disjoint write sets."""
+        """O(sum(|R_i| + |W_i|)) earliest-wave Bernstein scheduler preserving arrival order."""
         valid_tasks = [t for t in tasks if t.id]
-        stages: list[Stage] = []
+        waves: list[list[TaskSpec]] = []
         conflicts: list[str] = []
-        remaining = list(valid_tasks)
+        last_writer_wave: dict[str, int] = {}
+        last_reader_wave: dict[str, int] = {}
 
-        stage_idx = 1
-        while remaining:
-            current_tasks: list[TaskSpec] = []
-            current_writes: set[str] = set()
-            next_remaining: list[TaskSpec] = []
+        for task in valid_tasks:
+            wave = 0
+            for path in task.reads:
+                w = last_writer_wave.get(path, -1)
+                wave = max(wave, w + 1)
+            for path in task.writes:
+                w = last_writer_wave.get(path, -1)
+                r = last_reader_wave.get(path, -1)
+                req = max(w, r) + 1
+                wave = max(wave, req)
 
-            for t in remaining:
-                if not current_writes.isdisjoint(t.writes):
-                    conflicts.append(f"Task '{t.id}' conflicts with current stage")
-                    next_remaining.append(t)
-                else:
-                    current_tasks.append(t)
-                    current_writes.update(t.writes)
+            if wave > 0:
+                conflicts.append(
+                    f"Task '{task.id}' deferred to stage {wave + 1} due to Bernstein conflict"
+                )
 
-            stages.append(Stage(index=stage_idx, tasks=current_tasks))
-            stage_idx += 1
-            remaining = next_remaining
+            while len(waves) <= wave:
+                waves.append([])
+            waves[wave].append(task)
 
+            for path in task.reads:
+                if wave > last_reader_wave.get(path, -1):
+                    last_reader_wave[path] = wave
+            for path in task.writes:
+                if wave > last_writer_wave.get(path, -1):
+                    last_writer_wave[path] = wave
+
+        stages = [Stage(index=idx, tasks=w_tasks) for idx, w_tasks in enumerate(waves, 1)]
         max_conc = max((len(s.tasks) for s in stages), default=0)
         return PartitionResult(
             stages=stages,
@@ -131,7 +144,7 @@ _DEFAULT_GATE = ConcurrencyGate()
 
 def parse_task_spec(task_spec: str) -> dict[str, Any]:
     task = _DEFAULT_GATE.parse_task(task_spec)
-    return {"id": task.id, "writes": set(task.writes)}
+    return {"id": task.id, "writes": set(task.writes), "reads": set(task.reads)}
 
 
 def partition_into_stages(
@@ -146,5 +159,8 @@ def partition_into_stages(
         for t in tasks
     ]
     res = _DEFAULT_GATE.partition(task_specs)
-    legacy_stages = [[{"id": t.id, "writes": set(t.writes)} for t in s.tasks] for s in res.stages]
+    legacy_stages = [
+        [{"id": t.id, "writes": set(t.writes), "reads": set(t.reads)} for t in s.tasks]
+        for s in res.stages
+    ]
     return legacy_stages, res.conflicts

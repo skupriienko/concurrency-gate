@@ -1,118 +1,75 @@
 # concurrency-gate
 
 [![CI](https://github.com/skupriienko/concurrency-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/skupriienko/concurrency-gate/actions)
-[![Kilo Code Compatible](https://img.shields.io/badge/Kilo%20Code-Compatible-6366f1.svg)](https://kilo.org)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Code Style: Ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
-[![Types: Mypy](https://img.shields.io/badge/types-mypy-blue.svg)](https://mypy-lang.org/)
 
-> **Bernstein Multi-Agent Concurrency Safety & Parallel Task Partitioning Gate**  
-> Verifies Bernstein's conditions across agent tasks to prevent parallel race conditions and serializes conflicting writes into disjoint execution waves.
+Running parallel agents on overlapping files causes silent overwrites and stale reads. `concurrency-gate` enforces symmetric Bernstein conditions ($W_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, $R_1 \cap W_2 = \emptyset$) in linear time, partitioning tasks into conflict-free execution waves while preserving arrival order.
 
 ---
 
-## 🚀 Key Highlights
+## Installation
 
-- **Bernstein Safety Verification:** Checks $R_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, and $W_1 \cap W_2 = \emptyset$ before spawning subagents.
-- **High-Performance Wave Partitioning:** Uses zero-allocation `isdisjoint()` sets to partition thousands of tasks into parallel stages in <1.0s (>2.5x speedup).
-- **Conflict Resolution Receipt:** Generates typed ACI receipts (`[RECEIPT] status=OK sensor=concurrency_gate`) indicating verified parallel batches.
-- **Native AI Tooling Integration:** Official first-class configuration for **Kilo Code**, **Claude Code**, **Cursor**, **Windsurf**, and **GitHub Copilot**.
-
----
-
-## ⚡ Architecture & Workflow
-
-```mermaid
-flowchart TD
-    Tasks["Agent Task Batch<br/>(id, read_targets, write_targets)"] --> Gate["ConcurrencyGate.partition()"]
-    Gate --> BernsteinCheck{"Bernstein Conflict Check<br/>isdisjoint(current_stage, task)"}
-    
-    BernsteinCheck -- No Conflict --> ActiveStage["Current Parallel Stage (Wave N)"]
-    BernsteinCheck -- Conflict Detected --> NextStage["Serialized to Wave N+1"]
-    
-    ActiveStage --> PartitionReceipt["PartitionResult / ACI Receipt<br/>(Disjoint Parallel Waves)"]
-    NextStage --> PartitionReceipt
-```
-
----
-
-## 📦 Installation
-
-```bash
-# Clone and install in editable mode
-git clone https://github.com/skupriienko/concurrency-gate.git
-cd concurrency-gate
-bash install.sh
-```
-
-Or install via `pip`:
 ```bash
 pip install -e .
 ```
 
----
-
-## 🛠️ CLI Usage
+Optional Rust acceleration (`concurrency-gate-rs` binary):
 
 ```bash
-# Verify parallel safety for individual tasks
-concurrency-gate \
-  --task "research_vue:docs/core.md" \
-  --task "update_readme:docs/core.md" \
-  --task "lint_code:src/main.py"
-
-# Verify batch specification string
-concurrency-gate --verify-batch "task_a:w=f1.txt;task_b:w=f2.txt;task_c:w=f1.txt"
-
-# Emit JSON receipt for automated agent harnesses
-concurrency-gate --verify-batch "t1:f1.txt;t2:f2.txt" --json
+cargo build --release --manifest-path rust/Cargo.toml
 ```
 
 ---
 
-## 🐍 Python API
+## Quickstart
 
 ```python
-from concurrency_gate import ConcurrencyGate, TaskSpec, PartitionResult
-
-gate = ConcurrencyGate()
+from concurrency_gate import ConcurrencyGate
 
 tasks = [
-    TaskSpec(id="fetch_docs", writes=frozenset(["docs/spec.md"])),
-    TaskSpec(id="audit_security", writes=frozenset(["reports/audit.json"])),
-    TaskSpec(id="edit_spec", writes=frozenset(["docs/spec.md"])),  # Conflicts with fetch_docs
+    ConcurrencyGate.parse_task("edit_auth:w=src/auth.py:r=src/cfg.py"),
+    ConcurrencyGate.parse_task("edit_billing:w=src/billing.py:r=src/cfg.py"),
+    ConcurrencyGate.parse_task("update_cfg:w=src/cfg.py"),
 ]
-
-result: PartitionResult = gate.partition(tasks)
-print(f"Stages count: {len(result.stages)}")
-for stage in result.stages:
-    print(f"Stage {stage.index}: {stage.task_ids}")
+result = ConcurrencyGate().partition(tasks)
+print([stage.task_ids for stage in result.stages])
 ```
 
----
-
-## 🤖 AI Tools Compatibility Matrix
-
-| AI Environment | Integration Type | Path / Configuration |
-| :--- | :--- | :--- |
-| **Kilo / KiloCode** | Native Rules & Tools | `.kilo/kilo.jsonc` & `.kilo/rules/concurrency-gate.md` |
-| **Cursor** | Project Rules | `.cursorrules` / `.kilo/rules/` |
-| **Claude Code** | CLI & Sub-loops | Direct tool call via `concurrency-gate` |
-| **Windsurf** | Agent Rules | `.windsurfrules` |
-| **Aider / Copilot** | CLI Utilities | Standard shell execution |
-
----
-
-## 🧪 Testing & Stress Benchmarks
+CLI:
 
 ```bash
-# Run pytest stress test suite (2,000 tasks on 5 shared files partitioned in <1.0s)
-pytest -v tests/test_stress.py
+concurrency-gate --verify-batch "t1:w=a.py;t2:r=a.py;t3:w=b.py" --json
 ```
 
 ---
 
-## 📄 License
+## CLI & API Reference
+
+| Interface | Signature / Command | Purpose |
+| :--- | :--- | :--- |
+| `ConcurrencyGate.parse_task` | `(task_spec: str) -> TaskSpec` | Parse `id:w=...:r=...` into a `TaskSpec` |
+| `ConcurrencyGate.partition` | `(tasks: list[TaskSpec]) -> PartitionResult` | Schedule tasks into Bernstein-safe waves |
+| `parse_task_spec` | `(task_spec: str) -> dict[str, Any]` | Legacy dict parser |
+| `partition_into_stages` | `(tasks: list[dict[str, Any]]) -> tuple[...]` | Legacy tuple `(stages, conflicts)` |
+| `concurrency-gate` | `--task SPEC \| --verify-batch SPECS [--json]` | CLI wave partitioner |
+
+---
+
+## When NOT to Use
+
+- **Implicit or dynamic file access:** If tasks discover which files to mutate at runtime without declared read/write sets, static Bernstein partitioning cannot prevent collisions; use isolated git worktrees instead.
+- **Database or external API side effects:** Resource keys are matched as strings; non-file side effects must be explicitly modeled as synthetic resource keys.
+- **Priority-reordering schedulers:** `concurrency-gate` preserves arrival order across conflicting waves and does not reorder lower-priority tasks ahead of earlier conflicting writers.
+
+---
+
+## Documentation & Examples
+
+- [Architecture & Rationale](docs/ARCHITECTURE_AND_RATIONALE.md)
+- [Usage & Examples](docs/USAGE_AND_EXAMPLES.md)
+- [Runnable Examples](examples/README.md)
+
+## License
 
 MIT © [Serhii Kupriienko](https://github.com/skupriienko)

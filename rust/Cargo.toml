@@ -1,0 +1,23 @@
+[package]
+name = "concurrency-gate-rs"
+version = "1.1.0"
+edition = "2021"
+license = "MIT"
+description = "Pure safe Rust O(sum(|R_i| + |W_i|)) path-interned earliest-wave Bernstein scheduler"
+
+[lib]
+name = "concurrency_gate_rs"
+path = "src/lib.rs"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "concurrency-gate-rs"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
