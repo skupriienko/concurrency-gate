@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "concurrency-gate"
-version = "1.1.0"
-description = "Bernstein Multi-Agent Concurrency Safety & Parallel Task Partitioning Gate"
+version = "1.1.1"
+description = "Prevents parallel agent file overwrites and stale reads by enforcing symmetric Bernstein conditions in O(sum(|R_i| + |W_i|)) time, partitioning tasks into conflict-free waves via pure-safe Rust."
 readme = "README.md"
 authors = [
+  { name = "Serhii Kupriienko", email = "61395455+skupriienko@users.noreply.github.com" }
+]
+maintainers = [
   { name = "Serhii Kupriienko", email = "61395455+skupriienko@users.noreply.github.com" }
 ]
 license = "MIT"

@@ -1,17 +1,16 @@
 # concurrency-gate
 
+[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](https://github.com/skupriienko/concurrency-gate/releases/tag/v1.1.1)
 [![CI](https://github.com/skupriienko/concurrency-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/skupriienko/concurrency-gate/actions)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 Running parallel agents on overlapping files causes silent overwrites and stale reads. `concurrency-gate` enforces symmetric Bernstein conditions ($W_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, $R_1 \cap W_2 = \emptyset$) in linear time, partitioning tasks into conflict-free execution waves while preserving arrival order.
 
----
-
 ## Installation
 
 ```bash
-pip install -e .
+pip install -e . --no-build-isolation --no-deps
 ```
 
 Optional Rust acceleration (`concurrency-gate-rs` binary):
@@ -19,8 +18,6 @@ Optional Rust acceleration (`concurrency-gate-rs` binary):
 ```bash
 cargo build --release --manifest-path rust/Cargo.toml
 ```
-
----
 
 ## Quickstart
 
@@ -36,13 +33,14 @@ result = ConcurrencyGate().partition(tasks)
 print([stage.task_ids for stage in result.stages])
 ```
 
-CLI:
+CLI and runnable examples:
 
 ```bash
 concurrency-gate --verify-batch "t1:w=a.py;t2:r=a.py;t3:w=b.py" --json
+python examples/01_quickstart.py
+python examples/02_real_world_pipeline.py
+python examples/03_edge_cases_and_benchmark.py
 ```
-
----
 
 ## CLI & API Reference
 
@@ -54,7 +52,12 @@ concurrency-gate --verify-batch "t1:w=a.py;t2:r=a.py;t3:w=b.py" --json
 | `partition_into_stages` | `(tasks: list[dict[str, Any]]) -> tuple[...]` | Legacy tuple `(stages, conflicts)` |
 | `concurrency-gate` | `--task SPEC \| --verify-batch SPECS [--json]` | CLI wave partitioner |
 
----
+## Technical Architecture & Specialist Reference
+
+- **Spec & Architecture:** See [docs/spec.md](docs/spec.md) and [docs/ARCHITECTURE_AND_RATIONALE.md](docs/ARCHITECTURE_AND_RATIONALE.md).
+- **Linear-Time Wave Scheduler:** Tracks `last_writer_wave[path]` and `last_reader_wave[path]` to assign each task's earliest safe wave in $O(|R_i| + |W_i|)$ time instead of an $O(N^2)$ pairwise scan.
+- **Deterministic IDs:** Empty sanitized task identifiers fall back to a SHA-256 prefix (`task_<8 hex chars>`) rather than Python's randomized `hash()`.
+- **Rust Core (`concurrency-gate-rs`):** `#![forbid(unsafe_code)]`, zero external crates, dense integer path interning over a persistent `--worker` pipe with 1:1 pure-Python fallback.
 
 ## When NOT to Use
 
@@ -62,13 +65,16 @@ concurrency-gate --verify-batch "t1:w=a.py;t2:r=a.py;t3:w=b.py" --json
 - **Database or external API side effects:** Resource keys are matched as strings; non-file side effects must be explicitly modeled as synthetic resource keys.
 - **Priority-reordering schedulers:** `concurrency-gate` preserves arrival order across conflicting waves and does not reorder lower-priority tasks ahead of earlier conflicting writers.
 
----
-
 ## Documentation & Examples
 
+- [Technical Specification](docs/spec.md)
 - [Architecture & Rationale](docs/ARCHITECTURE_AND_RATIONALE.md)
 - [Usage & Examples](docs/USAGE_AND_EXAMPLES.md)
 - [Runnable Examples](examples/README.md)
+
+## Maintainer
+
+Serhii Kupriienko (@skupriienko) — https://github.com/skupriienko · https://skupriienko.github.io/
 
 ## License
 
