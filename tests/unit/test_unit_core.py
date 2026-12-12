@@ -12,7 +12,7 @@ from concurrency_gate import (
 
 
 def test_exports_and_deterministic_fallback_id() -> None:
-    assert __version__ == "1.1.1"
+    assert __version__ == "1.1.2"
     t1 = ConcurrencyGate.parse_task("!!!:a.py")
     t2 = ConcurrencyGate.parse_task("!!!:a.py")
     assert t1.id == t2.id

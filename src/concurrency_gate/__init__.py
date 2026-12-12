@@ -9,7 +9,7 @@ from concurrency_gate.gate import (
     partition_into_stages,
 )
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 __all__ = [
     "ConcurrencyGate",
