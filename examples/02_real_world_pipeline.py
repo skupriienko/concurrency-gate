@@ -11,8 +11,14 @@ def main() -> None:
     tasks = [
         TaskSpec(id="lint_docs", reads=frozenset({"README.md", "docs/api.md"})),
         TaskSpec(id="audit_api", reads=frozenset({"src/api.py", "docs/api.md"})),
-        TaskSpec(id="patch_api", writes=frozenset({"src/api.py"}), reads=frozenset({"src/core.py"})),
-        TaskSpec(id="patch_tests", writes=frozenset({"tests/test_api.py"}), reads=frozenset({"src/api.py"})),
+        TaskSpec(
+            id="patch_api", writes=frozenset({"src/api.py"}), reads=frozenset({"src/core.py"})
+        ),
+        TaskSpec(
+            id="patch_tests",
+            writes=frozenset({"tests/test_api.py"}),
+            reads=frozenset({"src/api.py"}),
+        ),
     ]
     result = ConcurrencyGate().partition(tasks)
     print(json.dumps(result.to_dict(), indent=2))

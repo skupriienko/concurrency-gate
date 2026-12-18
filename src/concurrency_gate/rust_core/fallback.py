@@ -28,9 +28,7 @@ def partition_bernstein_py(tasks: list[dict[str, Any]]) -> dict[str, Any]:
             wave = max(wave, req)
 
         if wave > 0:
-            conflicts.append(
-                f"Task '{tid}' deferred to stage {wave + 1} due to Bernstein conflict"
-            )
+            conflicts.append(f"Task '{tid}' deferred to stage {wave + 1} due to Bernstein conflict")
 
         while len(waves) <= wave:
             waves.append([])

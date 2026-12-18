@@ -27,8 +27,8 @@ def main() -> None:
 
     print(
         f"Rust available: {is_rust_available()} | "
-        f"py_stages={len(py_res['stages'])} ({t_py*1000:.2f}ms) | "
-        f"rs_stages={len(rs_res['stages'])} ({t_rs*1000:.2f}ms)"
+        f"py_stages={len(py_res['stages'])} ({t_py * 1000:.2f}ms) | "
+        f"rs_stages={len(rs_res['stages'])} ({t_rs * 1000:.2f}ms)"
     )
 
 
