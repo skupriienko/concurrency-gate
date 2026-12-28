@@ -23,12 +23,13 @@ Dispatching concurrent tasks with overlapping read/write paths causes silent WAW
 
 ## Competitive Comparison Matrix
 
-| Capability | `concurrency-gate` | `git worktree` | `symlease` | Manual Locks |
-| :--- | :--- | :--- | :--- | :--- |
-| Runtime dependencies | `0` (pure stdlib) | C git binary | `0` (pure stdlib) | Varies |
-| Complexity | Linear $O(\|R_i\|+\|W_i\|)$ | N full clones | SQLite-WAL + DFS | Deadlock-prone |
-| Non-code / prose files | Supported | Supported | Code AST only | Supported |
-| Safe Rust worker | `#![forbid(unsafe_code)]` | N/A | `#![forbid(unsafe_code)]` | N/A |
+| Capability | `concurrency-gate` | `Bazel` | `Nx` | `Turborepo` | `GNU Make` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Runtime dependencies | `0` (pure stdlib) | JVM / C++ server | Node.js workspace | Go binary | C binary |
+| Complexity / Scheduling | Linear $O(\|R_i\|+\|W_i\|)$ Bernstein waves | Action/Artifact DAG | Project & Task Graph | Package & Task Graph | File-timestamp DAG (`-j`) |
+| Arrival-order preservation | Built-in | No (priority/resource) | No | No | No |
+| Remote cache / execution | None (local-first) | Native hermetic | Nx Cloud DTE | Vercel Remote Cache | None |
+| Safe Rust worker | `#![forbid(unsafe_code)]` | N/A | Rust core parts | Go (migrating Rust) | N/A |
 
 See [Architecture](docs/ARCHITECTURE.md) and [Competitive Research](docs/COMPETITIVE_RESEARCH.md).
 

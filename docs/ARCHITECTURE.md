@@ -1,86 +1,113 @@
-# Architecture: concurrency-gate
+# `concurrency-gate` Architecture
 
-`concurrency-gate` (`v1.1.1`) enforces symmetric Bernstein conditions ($W_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, $R_1 \cap W_2 = \emptyset$) in linear $O(|R_i| + |W_i|)$ time using a Python control plane and an optional `#![forbid(unsafe_code)]` Pure Safe Rust worker (`concurrency-gate-rs`).
+## Overview
 
-## Pipeline
+`concurrency-gate` is a linear-time, deterministic task-wave partitioner that prevents silent file overwrites (WAW), stale reads (RAW), and anti-dependence races (WAR) when dispatching parallel coding agents or CI jobs against a shared working tree. It enforces **symmetric Bernstein conditions** ($W_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, $R_1 \cap W_2 = \emptyset$) in $O(\sum (|R_i| + |W_i|))$ time while preserving arrival order across conflicting waves.
 
-```text
-  Task Specs (id:w=...:r=...)
-        |
-        v
-  last_writer_wave[path] / last_reader_wave[path]
-        |
-        v
-  Conflict-Free Waves (arrival order preserved, SHA-256 fallback IDs)
-```
+The runtime has zero third-party Python dependencies (`dependencies = []`, Python 3.10+) and ships an optional Pure Safe Rust (`#![forbid(unsafe_code)]`, zero external crates) worker (`concurrency-gate-rs`) using dense integer path interning over a persistent `--worker` pipe with a 1:1 pure-Python fallback.
 
-## Parity & Safety
-
-- Detailed specification: [docs/spec.md](spec.md) and [docs/ARCHITECTURE_AND_RATIONALE.md](ARCHITECTURE_AND_RATIONALE.md).
-
-# Architecture: concurrency-gate
-
-This document defines the dual-plane architecture, data flow, parity contract, operational invariants, and AIAG-VDA Failure Mode and Effects Analysis (FMEA) for `concurrency-gate`.
-
-## 1. System Overview
-
-`concurrency-gate` separates deterministic control-plane orchestration (zero-runtime-dependency Python `>=3.10`) from optional hot-path data-plane execution (Pure Safe Rust `#![forbid(unsafe_code)]` with exact pure-Python fallback).
-
-## 2. End-to-End Pipeline
+## Dual-Plane System Architecture
 
 ```text
-  Caller (CLI / Python API / Stdio MCP)
-                 |
-                 v
-  [Stage 1] Input Validation & Canonical Normalization
-                 |     - Strict type/schema validation
-                 |     - Control-byte & path-traversal guards
-                 v
-  [Stage 2] Deterministic Core Engine
-                 |---> Optional Pure Safe Rust Worker (#![forbid(unsafe_code)])
-                 |---> Pure-Python Reference Fallback (1:1 parity)
-                 v
-  [Stage 3] Structured Output & Verification Receipt
-                 |     - Deterministic JSON ordering
-                 |     - Reproducible exit codes (0 pass / non-zero fail)
-                 v
-  Downstream CI/CD Gate, Agent Harness, or Operator
+  Task Batch (CLI --verify-batch | Python List[TaskSpec])
+             id:w=src/a.py:r=src/cfg.py
+                           |
+                           v
+  +--------------------------------------------------------+
+  |           Parsing & Sanitization Layer                 |
+  |  ConcurrencyGate.parse_task() / parse_task_spec()      |
+  |  Empty ID -> SHA-256 prefix (task_<8 hex chars>)       |
+  +--------------------------+-----------------------------+
+                             |
+                             v
+  +--------------------------------------------------------+
+  |       Linear-Time Bernstein Wave Scheduler             |
+  |  ConcurrencyGate.partition() / partition_into_stages() |
+  |  Tracks: last_writer_wave[path], last_reader_wave[path]|
+  |  [concurrency-gate-rs worker] | [Pure-Python fallback] |
+  +--------------------------+-----------------------------+
+                             |
+                             v
+     PartitionResult(stages=[Wave 0, Wave 1, ...], conflicts)
+                 (--json or Python dataclass)
 ```
 
-## 3. Dual-Plane Parity Contract
+## Module & Symbol Responsibilities
 
-1. **Zero mandatory runtime dependencies:** `pyproject.toml` keeps `dependencies = []` on the Python control plane.
-2. **Bit-for-bit fallback parity:** Whenever a Rust worker binary is absent or disabled, the pure-Python fallback returns semantically identical results for shared golden fixtures.
-3. **Fail-closed safety:** Invalid inputs, malformed payloads, or out-of-range parameters raise explicit typed errors or return non-zero exit codes rather than silently degrading.
-
-## 4. Verification Pyramid
-
-| Tier | Scope | Guarantee |
+| Module / Component | Key Symbols | Responsibility |
 | :--- | :--- | :--- |
-| Unit | Core functions, parsers, validators | Deterministic edge-case correctness |
-| Integration | CLI, API, MCP, and fallback paths | End-to-end contract parity |
-| Property | Randomized valid/invalid inputs | Idempotence & invariant preservation |
-| Security / Fuzz | Malformed / hostile inputs | Zero unhandled crashes or injections |
-| Documentation | `README.md` + `docs/*.md` | Reader-first accuracy & zero drift |
+| `concurrency_gate` | `ConcurrencyGate`, `ConcurrencyGate.parse_task()`, `ConcurrencyGate.partition()` | Primary object-oriented interface parsing `id:w=...:r=...` specs into typed `TaskSpec` objects and returning `PartitionResult` waves. |
+| Legacy compatibility API | `parse_task_spec()`, `partition_into_stages()` | Dict/tuple interface returning `(stages, conflicts)` for older orchestrator integrations. |
+| `concurrency_gate.cli` | `main()` (`--task`, `--verify-batch`, `--json`) | Command-line entrypoint emitting deterministic wave assignments and conflict records. |
+| `rust/` worker | `concurrency-gate-rs` (`--worker`) | `#![forbid(unsafe_code)]`, zero-crate Rust worker using dense integer path interning over persistent stdio IPC. |
 
-## 5. AIAG-VDA Failure Mode & Effects Analysis (FMEA)
+## Linear-Time Wave Assignment Algorithm
 
-| Failure Mode | Potential Effect | Root Cause | Severity | Mitigation | Verification |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Malformed input payload | Incorrect verdict or crash | Missing boundary check | High | Strict schema & type validation | Unit + fuzz tests |
-| Rust/Python plane drift | Divergent outputs | Unsynced edit in one plane | High | Shared golden-fixture parity tests | CI parity gate |
-| Worker binary missing | Slightly higher latency | Release crate not built | Low | Automatic pure-Python fallback | Fallback test |
-| Unbounded input size | Memory/CPU exhaustion | No ceiling on input | High | Explicit size limits & timeouts | Stress/edge test |
-| Non-deterministic ordering | Flaky CI receipts | Unsorted dicts/sets | Medium | Canonical sorted-key serialization | Property test |
-| Doc/API drift | Operator misuse | Undocumented flag change | Medium | Automated doc quality audit | `audit_doc_quality.py` |
+Naive pairwise Bernstein checking compares every task $i$ against every prior task $j$, scaling at $O(N^2 \cdot |P|)$. `concurrency-gate` eliminates the quadratic scan by maintaining two hash maps keyed by normalized resource path:
 
-## 6. Operational Constraints
+1. `last_writer_wave[path]`: the highest wave index assigned to any prior task writing `path`.
+2. `last_reader_wave[path]`: the highest wave index assigned to any prior task reading `path`.
 
-- Local-first, offline-safe execution with no mandatory external SaaS calls.
-- Explicit exit codes and JSON output modes for CI/CD integration.
-- No `unsafe` Rust blocks and no hidden global mutable state.
+For each arriving task $T_i$ with read set $R_i$ and write set $W_i$:
 
-## 7. Related Documentation
+```text
+  earliest_wave = 0
+  for p in W_i:
+      earliest_wave = max(earliest_wave, last_writer_wave[p] + 1)  # WAW
+      earliest_wave = max(earliest_wave, last_reader_wave[p] + 1)  # WAR
+  for p in R_i:
+      earliest_wave = max(earliest_wave, last_writer_wave[p] + 1)  # RAW
+  assign T_i to wave = earliest_wave
+  for p in W_i: last_writer_wave[p] = max(last_writer_wave[p], wave)
+  for p in R_i: last_reader_wave[p] = max(last_reader_wave[p], wave)
+```
 
-- [README](../README.md)
-- [Competitive Research](COMPETITIVE_RESEARCH.md)
+Because each resource path is touched at most once per task declaration, total scheduling time is strictly linear in the sum of declared read/write set sizes: $O(\sum (|R_i| + |W_i|))$.
+
+## Deterministic Identifier Normalization
+
+When a task specification contains an empty or punctuation-only identifier, `concurrency-gate` derives a deterministic fallback identifier using a SHA-256 hex prefix (`task_<8 hex chars>`) instead of Python's process-randomized `hash()`. This guarantees identical wave outputs across hosts, Python versions, and `PYTHONHASHSEED` values.
+
+## AIAG-VDA FMEA Table
+
+| Failure Mode | Potential Effect | Severity | Cause | Occurrence | Detection | Mitigation |
+| :--- | :--- | :---: | :--- | :---: | :--- | :--- |
+| Undeclared runtime file write | Silent overwrite despite disjoint wave | 9 | Task mutates path omitted from `w=` set | 3 | Post-run diff audit | Document static-declaration boundary; use `git worktree` for dynamic writers |
+| Quadratic scheduler slowdown | Orchestrator stalls on large batches | 6 | Pairwise $O(N^2)$ conflict comparisons | 3 | Benchmark suite (`examples/03_edge_cases_and_benchmark.py`) | Track `last_writer_wave` and `last_reader_wave` for $O(\sum (\|R_i\|+\|W_i\|))$ scheduling |
+| Non-deterministic task ID collision | Flaky wave ordering across runs | 7 | Using salted `hash()` on empty IDs | 2 | Repeatability tests | Derive `task_<8 hex chars>` from SHA-256 |
+| Rust worker binary absent | Subprocess launch failure | 4 | Installed without Cargo build | 4 | Worker probe | Transparent 1:1 pure-Python fallback |
+| Non-file side effects (DB/port) | Race on shared external resource | 8 | Only filesystem paths declared | 3 | Spec review | Encode external resources as synthetic resource keys (e.g., `db:users`) |
+
+## Operational Boundaries & Non-Goals
+
+- **Static Declarations Only:** `concurrency-gate` trusts caller-declared `r=` and `w=` sets. If tasks discover files dynamically at runtime, isolate them with `git worktree` or containers.
+- **No Priority Reordering:** Arrival order is preserved across conflicting waves; a lower-priority task will not jump ahead of an earlier conflicting writer.
+- **No Build Caching or Remote Execution:** Use `Bazel`, `Nx`, or `Turborepo` when you need content-addressed caching, remote build workers, or affected-graph CI pruning.
+
+## Verification Strategy
+
+- `pytest` runs with `-W error` across `tests/`, covering unit, integration, and Hypothesis property tests (`fuzz_long` marker separated for Atheris).
+- `[tool.mutmut]` targets `src/concurrency_gate/`.
+- `ruff check .` (`line-length = 100`) and `mypy --strict` enforce static hygiene.
+- Runnable examples: `examples/01_quickstart.py`, `examples/02_real_world_pipeline.py`, `examples/03_edge_cases_and_benchmark.py`.
+
+## Compatibility & Runtime Matrix
+
+| Environment | Support | Notes |
+| :--- | :--- | :--- |
+| Python 3.10–3.13 | Primary | Zero third-party runtime dependencies (`dependencies = []`) |
+| Rust Worker (`concurrency-gate-rs`) | Optional | `#![forbid(unsafe_code)]`, zero external crates, dense integer interning |
+| CLI (`concurrency-gate --json`) | Supported | Single-task or batch wave partitioning with deterministic JSON |
+| CI/CD Runners | Supported | Sub-millisecond cold start, no background daemon |
+
+## Detailed Edge Cases & Invariants
+
+- **Self-Overlap Within One Task:** A task that both reads and writes the same path (`r=a.py:w=a.py`) does not conflict with itself; it updates both `last_reader_wave` and `last_writer_wave`.
+- **Multiple Concurrent Readers:** Disjoint readers (`r=a.py`, `r=a.py`) share the same wave because Bernstein conditions permit $R_1 \cap R_2 \neq \emptyset$.
+- **Reader Followed by Writer (WAR):** A writer arriving after a reader on the same path is placed at `last_reader_wave[path] + 1` to prevent anti-dependence races.
+- **Writer Followed by Reader (RAW):** A reader arriving after a writer on the same path is placed at `last_writer_wave[path] + 1` to prevent stale reads.
+- **Writer Followed by Writer (WAW):** Two writers on the same path are strictly serialized in arrival order (`last_writer_wave[path] + 1`).
+- **Path Normalization:** Canonical resource keys ensure equivalent path strings match consistently inside `last_writer_wave` and `last_reader_wave`.
+- **Zero Side Effects:** `partition()` is pure and never touches the filesystem, git index, or network.
+- **Dense Integer Interning (Rust):** `concurrency-gate-rs` maps unique path strings to dense integer IDs so hot-loop lookups avoid repeated hashing and heap allocations.
+- **Fallback Parity:** Python and Rust produce identical `stages` and `conflicts` across all unit, property, and fuzz suites.
