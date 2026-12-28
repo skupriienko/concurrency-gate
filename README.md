@@ -7,6 +7,31 @@
 
 Running parallel agents on overlapping files causes silent overwrites and stale reads. `concurrency-gate` enforces symmetric Bernstein conditions ($W_1 \cap W_2 = \emptyset$, $W_1 \cap R_2 = \emptyset$, $R_1 \cap W_2 = \emptyset$) in linear time, partitioning tasks into conflict-free execution waves while preserving arrival order.
 
+## The Problem
+
+Dispatching concurrent tasks with overlapping read/write paths causes silent WAW overwrites and stale RAW/WAR reads, while naive $O(N^2)$ pairwise checks slow down large batches.
+
+```text
+  Tasks (id:w=...:r=...)
+        |
+        v  ConcurrencyGate.partition() [O(|R_i| + |W_i|)]
+  last_writer_wave[path] + last_reader_wave[path]
+        |
+        v
+  Bernstein-Safe Waves (arrival order preserved)
+```
+
+## Competitive Comparison Matrix
+
+| Capability | `concurrency-gate` | `git worktree` | `symlease` | Manual Locks |
+| :--- | :--- | :--- | :--- | :--- |
+| Runtime dependencies | `0` (pure stdlib) | C git binary | `0` (pure stdlib) | Varies |
+| Complexity | Linear $O(\|R_i\|+\|W_i\|)$ | N full clones | SQLite-WAL + DFS | Deadlock-prone |
+| Non-code / prose files | Supported | Supported | Code AST only | Supported |
+| Safe Rust worker | `#![forbid(unsafe_code)]` | N/A | `#![forbid(unsafe_code)]` | N/A |
+
+See [Architecture](docs/ARCHITECTURE.md) and [Competitive Research](docs/COMPETITIVE_RESEARCH.md).
+
 ## Installation
 
 ```bash
